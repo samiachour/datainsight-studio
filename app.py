@@ -50,28 +50,45 @@ def record_operation(result: pd.DataFrame, report: dict) -> None:
     st.session_state.history.append(report)
 
 
+def clear_loaded_upload() -> None:
+    st.session_state.pop("loaded_upload_signature", None)
+
+
 def page_import() -> None:
     st.header("1. Importation des données")
     uploaded_files = st.file_uploader(
         "Importer un ou plusieurs fichiers",
         type=["xlsx", "xls", "csv"],
         accept_multiple_files=True,
+        key="uploaded_files",
+        on_change=clear_loaded_upload,
     )
     if uploaded_files:
         selected_name = st.selectbox("Table à analyser", [f.name for f in uploaded_files])
         uploaded = next(f for f in uploaded_files if f.name == selected_name)
         if uploaded.name.lower().endswith(".csv"):
-            df, details = load_csv(uploaded)
-            st.caption(f"Encodage détecté: {details['encoding']} • Séparateur: {details['separator']}")
+            sheet = None
         else:
             sheets = excel_sheets(uploaded)
             sheet = st.selectbox("Feuille Excel", sheets)
-            df = load_excel(uploaded, sheet)
-        st.success(f"{len(df)} lignes × {len(df.columns)} colonnes chargées")
-        st.session_state.original_df = df.copy()
-        st.session_state.df = df.copy()
-        st.session_state.history = []
-        st.session_state.snapshots = []
+        upload_signature = (selected_name, uploaded.size, sheet)
+        if st.session_state.get("loaded_upload_signature") != upload_signature:
+            if sheet is None:
+                loaded_df, details = load_csv(uploaded)
+                st.session_state.upload_details = details
+            else:
+                loaded_df = load_excel(uploaded, sheet)
+                st.session_state.upload_details = None
+            st.session_state.original_df = loaded_df.copy()
+            st.session_state.df = loaded_df.copy()
+            st.session_state.history = []
+            st.session_state.snapshots = []
+            st.session_state.loaded_upload_signature = upload_signature
+            st.rerun()
+        details = st.session_state.get("upload_details")
+        if details:
+            st.caption(f"Encodage détecté: {details['encoding']} • Séparateur: {details['separator']}")
+        st.success(f"{len(st.session_state.df)} lignes × {len(st.session_state.df.columns)} colonnes chargées")
 
     df = st.session_state.df
     if df is None:
@@ -468,22 +485,16 @@ def page_export() -> None:
 
 
 initialize_state()
-st.sidebar.title(APP_TITLE)
-page = st.sidebar.radio(
-    "Navigation",
-    ["Importation", "Profiling", "Nettoyage", "EDA", "Visualisation", "Insights", "Export"],
-)
-if page == "Importation":
-    page_import()
-elif page == "Profiling":
-    page_profile()
-elif page == "Nettoyage":
-    page_cleaning()
-elif page == "EDA":
-    page_eda()
-elif page == "Visualisation":
-    page_visualization()
-elif page == "Insights":
-    page_insights()
-else:
-    page_export()
+pages = [st.Page(page_import, title="Importation")]
+if st.session_state.df is not None:
+    pages.extend(
+        [
+            st.Page(page_profile, title="Profiling"),
+            st.Page(page_cleaning, title="Nettoyage"),
+            st.Page(page_eda, title="EDA"),
+            st.Page(page_visualization, title="Visualisation"),
+            st.Page(page_insights, title="Insights"),
+            st.Page(page_export, title="Export"),
+        ]
+    )
+st.navigation(pages, position="top").run()
